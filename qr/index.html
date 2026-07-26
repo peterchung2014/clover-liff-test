@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>相機掃 QR 實測</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1e27; --fg:#e8eaed; --muted:#9aa0ab; --ok:#2ecc71; --warn:#f1c40f; --line:#2a2f3a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,"PingFang TC","Noto Sans TC",system-ui,sans-serif; }
+  .wrap { max-width:520px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:8px 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px; }
+  button { width:100%; padding:14px; font-size:16px; font-weight:600; border:0; border-radius:12px; background:#3b82f6; color:#fff; }
+  button.sec { background:#2a2f3a; color:var(--fg); }
+  button:active { opacity:.85; }
+  #reader { width:100%; border-radius:12px; overflow:hidden; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .stat { background:#12151c; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .stat .n { font-size:22px; font-weight:700; }
+  .stat .l { font-size:12px; color:var(--muted); }
+  .log { font-size:13px; max-height:200px; overflow:auto; }
+  .log div { padding:6px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
+  .log .c { color:var(--ok); font-weight:600; word-break:break-all; }
+  .log .t { color:var(--muted); white-space:nowrap; }
+  .note { font-size:12px; color:var(--warn); background:#211d10; border:1px solid #3a3416; border-radius:10px; padding:10px; }
+  input { width:100%; padding:10px; border-radius:10px; border:1px solid var(--line); background:#12151c; color:var(--fg); font-size:15px; }
+  #qrbox { display:flex; justify-content:center; padding:14px; background:#fff; border-radius:10px; margin-top:10px; }
+  label { font-size:13px; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>相機掃 QR 實測</h1>
+  <div class="sub">測手機相機掃 QR 的解碼率與速度。建議也拿一台舊手機、在暗光/反光下各掃幾次。</div>
+
+  <div class="card">
+    <button id="startBtn">▶︎ 開始掃描</button>
+    <div id="reader" style="margin-top:12px;"></div>
+    <button id="torchBtn" class="sec" style="margin-top:10px; display:none;">🔦 開/關手電筒</button>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="n" id="sTotal">0</div><div class="l">總解碼次數</div></div>
+      <div class="stat"><div class="n" id="sUniq">0</div><div class="l">不重複碼</div></div>
+      <div class="stat"><div class="n" id="sLast">–</div><div class="l">最近一次耗時(ms)</div></div>
+      <div class="stat"><div class="n" id="sAvg">–</div><div class="l">首次鎖定平均(ms)</div></div>
+    </div>
+    <div class="log" id="log" style="margin-top:12px;"></div>
+  </div>
+
+  <div class="card">
+    <label>產生一個測試 QR（拿另一台裝置/螢幕顯示或列印出來掃）</label>
+    <input id="qrText" value="ORD-000123｜測試餅乾×1｜取貨點:淡水">
+    <div id="qrbox"></div>
+  </div>
+
+  <div class="note" id="httpsNote"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  let total = 0, firstSeenMs = [], seen = new Set(), scanStart = 0, torchTrack = null;
+
+  // HTTPS 提醒（相機在非安全環境會被瀏覽器擋）
+  const secure = window.isSecureContext || location.hostname === 'localhost';
+  $('httpsNote').textContent = secure
+    ? '環境 OK（安全來源），相機可用。'
+    : '⚠️ 這個頁面現在不是 HTTPS，手機相機會被瀏覽器擋。請看 README 的「相機要 HTTPS」那段，用 GitHub Pages 或本機 HTTPS 開。';
+
+  // 產生測試 QR
+  let qr;
+  function renderQR() {
+    $('qrbox').innerHTML = '';
+    qr = new QRCode($('qrbox'), { text: $('qrText').value || ' ', width: 180, height: 180 });
+  }
+  $('qrText').addEventListener('input', renderQR);
+  renderQR();
+
+  const reader = new Html5Qrcode('reader');
+  function onScan(text) {
+    const ms = Math.round(performance.now() - scanStart);
+    total++;
+    $('sTotal').textContent = total;
+    if (!seen.has(text)) {
+      seen.add(text);
+      firstSeenMs.push(ms);
+      $('sUniq').textContent = seen.size;
+      $('sAvg').textContent = Math.round(firstSeenMs.reduce((a,b)=>a+b,0)/firstSeenMs.length);
+    }
+    $('sLast').textContent = ms;
+    const row = document.createElement('div');
+    row.innerHTML = `<span class="c">${text.replace(/</g,'&lt;')}</span><span class="t">${ms}ms · ${new Date().toLocaleTimeString()}</span>`;
+    $('log').prepend(row);
+    scanStart = performance.now(); // 重新計下一次
+  }
+
+  $('startBtn').addEventListener('click', async () => {
+    try {
+      scanStart = performance.now();
+      await reader.start(
+        { facingMode: 'environment' },
+        { fps: 15, qrbox: { width: 240, height: 240 } },
+        onScan,
+        () => {}
+      );
+      $('startBtn').textContent = '■ 停止';
+      $('startBtn').onclick = async () => { await reader.stop(); location.reload(); };
+      // 手電筒（若裝置支援）
+      const track = reader.getRunningTrackCameraCapabilities?.();
+      const caps = reader.getRunningTrackCapabilities?.();
+      if (caps && 'torch' in caps) {
+        $('torchBtn').style.display = 'block';
+        let on = false;
+        $('torchBtn').onclick = async () => {
+          on = !on;
+          await reader.applyVideoConstraints({ advanced: [{ torch: on }] });
+        };
+      }
+    } catch (e) {
+      alert('相機啟動失敗：' + e + '\n（多半是沒給相機權限，或不是 HTTPS）');
+    }
+  });
+</script>
+</body>
+</html>

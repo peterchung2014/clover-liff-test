@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>LIFF 收單原型</title>
+<style>
+  :root{--bg:#0f1115;--card:#1a1e27;--fg:#e8eaed;--muted:#9aa0ab;--ok:#2ecc71;--line:#2a2f3a;--brand:#06c755;}
+  *{box-sizing:border-box;} body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,"PingFang TC","Noto Sans TC",system-ui,sans-serif;}
+  .wrap{max-width:480px;margin:0 auto;padding:16px;}
+  h1{font-size:19px;margin:8px 0 4px;} .sub{color:var(--muted);font-size:13px;margin-bottom:14px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px;}
+  .me{display:flex;align-items:center;gap:12px;} .me img{width:44px;height:44px;border-radius:50%;background:#333;}
+  .me .n{font-weight:600;} .me .u{font-size:12px;color:var(--muted);word-break:break-all;}
+  button{width:100%;padding:14px;font-size:16px;font-weight:700;border:0;border-radius:12px;background:var(--brand);color:#fff;}
+  button.sec{background:#2a2f3a;color:var(--fg);font-weight:600;}
+  .qty{display:flex;align-items:center;gap:14px;justify-content:center;margin:12px 0;}
+  .qty button{width:48px;height:48px;font-size:22px;border-radius:12px;background:#2a2f3a;}
+  .qty .v{font-size:26px;font-weight:800;min-width:40px;text-align:center;}
+  .prod{font-size:17px;font-weight:700;} .price{color:var(--muted);}
+  pre{background:#12151c;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:12px;overflow:auto;color:var(--ok);white-space:pre-wrap;word-break:break-all;}
+  .warn{font-size:12px;color:#f1c40f;background:#211d10;border:1px solid #3a3416;border-radius:10px;padding:10px;}
+  .row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>LIFF 收單原型</h1>
+  <div class="sub">證明收單主幹：客人用 LINE 登入 → 抓到穩定 UID → +1 下單 → 產生一筆帶 UID 的訂單（這就是我們比飛比強的地方：即時、免格式、免人工匯入、直接進 DB）。</div>
+
+  <div id="cfgWarn" class="warn" style="display:none;"></div>
+
+  <div class="card" id="meCard" style="display:none;">
+    <div class="me">
+      <img id="avatar" alt="">
+      <div><div class="n" id="name">—</div><div class="u" id="uid">—</div></div>
+    </div>
+  </div>
+
+  <div class="card" id="orderCard" style="display:none;">
+    <div class="prod">測試餅乾（現貨）</div>
+    <div class="price">揪團價 $50 / 包</div>
+    <div class="qty">
+      <button id="minus">−</button>
+      <div class="v" id="qtyV">1</div>
+      <button id="plus">＋</button>
+    </div>
+    <button id="submit">＋1 下單</button>
+    <button id="logout" class="sec" style="margin-top:10px;">登出</button>
+  </div>
+
+  <div class="card" id="resultCard" style="display:none;">
+    <div style="font-weight:700;margin-bottom:8px;">✅ 這筆訂單會被系統收下（示意：實際會 POST 到後端寫進 DB）</div>
+    <pre id="orderJson"></pre>
+    <div style="font-size:12px;color:var(--muted);margin-top:6px;">本次收單累計：<span id="count">0</span> 筆（僅原型記在畫面，未接後端）</div>
+  </div>
+</div>
+
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+  // ▼▼▼ 你要補這個：把 LINE Developers 建好的 LIFF ID 填進來 ▼▼▼
+  const LIFF_ID = "2010846619-98M4dOnb";   // ✅ 2026-07-26 Peter 提供（平台單一 LINE Login channel 的 LIFF app）
+  // ▲▲▲ 填好後、把這頁掛到你的 LIFF endpoint（HTTPS）即可 ▲▲▲
+
+  const $ = id => document.getElementById(id);
+  let qty = 1, count = 0;
+  $('qtyV').textContent = qty;
+  $('minus').onclick = () => { qty = Math.max(1, qty-1); $('qtyV').textContent = qty; };
+  $('plus').onclick  = () => { qty = qty+1; $('qtyV').textContent = qty; };
+
+  async function main(){
+    if (LIFF_ID.startsWith("PUT-")) {
+      $('cfgWarn').style.display='block';
+      $('cfgWarn').textContent = '尚未填 LIFF_ID。請先在 LINE Developers 建 Login channel＋LIFF app，把 LIFF ID 填進 index.html 最上方，並把這頁掛到該 LIFF 的 endpoint（HTTPS）。步驟見 README。';
+      return;
+    }
+    try {
+      await liff.init({ liffId: LIFF_ID });
+      if (!liff.isLoggedIn()) { liff.login(); return; }
+      const p = await liff.getProfile();
+      $('avatar').src = p.pictureUrl || '';
+      $('name').textContent = p.displayName;
+      $('uid').textContent = 'UID: ' + p.userId;
+      $('meCard').style.display = 'block';
+      $('orderCard').style.display = 'block';
+
+      $('submit').onclick = () => {
+        const order = {
+          userId: p.userId,               // ← 穩定 UID：防漏單/改單的關鍵，飛比靠解析留言拿不到這麼乾淨
+          displayName: p.displayName,
+          product: '測試餅乾',
+          source: '現貨',
+          qty: qty,
+          ts: new Date().toISOString(),
+          inClient: liff.isInClient()     // 是否在 LINE App 內開
+        };
+        count++;
+        $('orderJson').textContent = JSON.stringify(order, null, 2);
+        $('count').textContent = count;
+        $('resultCard').style.display = 'block';
+        // 真實版：fetch('/api/orders', {method:'POST', body: JSON.stringify(order)})
+        //         後端用庫存狀態機做原子扣減（見 spikes/inventory_state_machine）
+      };
+      $('logout').onclick = () => { liff.logout(); location.reload(); };
+    } catch(e){
+      $('cfgWarn').style.display='block';
+      $('cfgWarn').textContent = 'LIFF 初始化失敗：' + e + '（多半是 LIFF ID 錯、或 endpoint 不是 HTTPS/沒對上）。';
+    }
+  }
+  main();
+</script>
+</body>
+</html>
