@@ -49,6 +49,14 @@
     <button id="logout" class="sec" style="margin-top:10px;">登出</button>
   </div>
 
+  <div class="card" id="scanCard" style="display:none;">
+    <div class="prod">核銷掃碼測試（LIFF 原生）</div>
+    <div class="price" style="margin-bottom:10px;">用 liff.scanCodeV2() 走 LINE 自己的相機，不是網頁 getUserMedia</div>
+    <button id="scanBtn">📷 掃 QR</button>
+    <div id="scanEnv" style="font-size:12px;color:var(--muted);margin-top:8px;"></div>
+    <pre id="scanOut" style="display:none;"></pre>
+  </div>
+
   <div class="card" id="resultCard" style="display:none;">
     <div style="font-weight:700;margin-bottom:8px;">✅ 這筆訂單會被系統收下（示意：實際會 POST 到後端寫進 DB）</div>
     <pre id="orderJson"></pre>
@@ -83,6 +91,27 @@
       $('uid').textContent = 'UID: ' + p.userId;
       $('meCard').style.display = 'block';
       $('orderCard').style.display = 'block';
+      $('scanCard').style.display = 'block';
+
+      // 環境診斷：先看 LIFF 自己說這台裝置支不支援 scanCodeV2
+      const canScan = liff.isApiAvailable('scanCodeV2');
+      $('scanEnv').textContent =
+        'isApiAvailable(scanCodeV2): ' + canScan +
+        '｜inClient: ' + liff.isInClient() +
+        '｜OS: ' + liff.getOS() +
+        '｜LIFF ' + liff.getVersion();
+
+      $('scanBtn').onclick = async () => {
+        $('scanOut').style.display = 'block';
+        $('scanOut').textContent = '呼叫 liff.scanCodeV2() 中…';
+        try {
+          const r = await liff.scanCodeV2();
+          $('scanOut').textContent = '✅ 掃到：' + r.value;
+        } catch(e) {
+          $('scanOut').textContent = '❌ 掃碼失敗：' + (e && e.message ? e.message : e)
+            + (e && e.code ? '（code: ' + e.code + '）' : '');
+        }
+      };
 
       $('submit').onclick = () => {
         const order = {
